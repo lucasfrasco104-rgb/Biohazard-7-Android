@@ -1,7 +1,5 @@
 # Biohazard 7 — Resident Evil 7 on Android (Mali build)
 
-![Biohazard 7](assets/capa.webp)
-
 *[Versão em português](README.md)*
 
 **Version 1.0.0** — first public release of Biohazard 7 (versionCode 72).
