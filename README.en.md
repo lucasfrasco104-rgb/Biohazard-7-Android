@@ -1,6 +1,6 @@
 # Biohazard 7 — Resident Evil 7 on Android (Mali build)
 
-![Biohazard 7](assets/capa.png)
+![Biohazard 7](assets/capa.webp)
 
 *[Versão em português](README.md)*
 
