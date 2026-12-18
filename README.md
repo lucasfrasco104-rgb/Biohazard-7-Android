@@ -2,9 +2,9 @@
 
 *[English version](README.en.md)*
 
-`Versão 1.0.0` · `Mali-G57 / Helio G99 testado` · `Adreno não testado`
+`Versão 1.0.1` · `Mali-G57 / Helio G99 testado` · `Adreno não testado`
 
-**Versão 1.0.0** — primeira versão pública do Biohazard 7 (versionCode 72).
+**Versão 1.0.1** (versionCode 73) — ícone corrigido e mais legível sobre a 1.0.0, primeira versão pública do Biohazard 7.
 
 Rode o **Resident Evil 7: Biohazard de PC (Windows, DirectX 11)** no Android.
 
@@ -52,7 +52,7 @@ Esta é a versão focada em **GPU Mali**. Foi testada de verdade em um aparelho:
   5,7–13,4 min, sem crash, na build 6.0.4).
 
 **Atenção à versão:** a sessão de gameplay provada foi na build **6.0.4**.
-O APK **1.0.0** linkado abaixo ainda **não tem uma sessão equivalente
+O APK **1.0.1** linkado abaixo ainda **não tem uma sessão equivalente
 provada** no aparelho testado.
 
 **Adreno:** pode funcionar (o driver Turnip está incluído como opção), mas
@@ -82,7 +82,7 @@ sessões longas. A RAM fica apertada (11–13% livre num aparelho de 8 GB).
 ### Funciona (provado no Helio G99)
 
 - Gameplay real em sessões de 5,7–13,4 min, sem crash (build 6.0.4; o
-  pacote 1.0.0 linkado ainda não tem sessão equivalente provada).
+  pacote 1.0.1 linkado ainda não tem sessão equivalente provada).
 - Quick Menu estilo Steam Deck durante a gameplay.
 - Save (ver [Saves](#saves)).
 - Áudio do jogo.
@@ -104,7 +104,7 @@ sessões longas. A RAM fica apertada (11–13% livre num aparelho de 8 GB).
 
 ## Instalação
 
-1. Baixe o **APK** no [artefato da build 1.0.0 (link temporário)](https://github.com/lucasfrasco104-rgb/project-biohazard/actions/runs/50355457964/artifacts/17253689707) e instale.
+1. Baixe o **APK** no [artefato da build 1.0.1 (link temporário)](https://github.com/lucasfrasco104-rgb/project-biohazard/actions/runs/50360698024/artifacts/17256406338) e instale.
    É um artefato temporário de build; não conte que ele fica no ar pra sempre.
    Baixar artefato do GitHub Actions pode exigir login no GitHub.
 2. Abra o app e importe os arquivos do **seu** jogo: **Escolher pasta**
@@ -115,7 +115,7 @@ sessões longas. A RAM fica apertada (11–13% livre num aparelho de 8 GB).
      `Android/data/ch.plum.re7recomp/files/game` (pode ser no cartão SD;
      a Ajuda do app mostra o destino exato).
 3. Escolha o preset do seu celular (ver tabela abaixo) e toque em **Jogar**.
-   Na 1.0.0, o botão de perfil da tela principal **pode travar ao trocar de
+   Na 1.0.1, o botão de perfil da tela principal **pode travar ao trocar de
    preset** (ver [Problemas conhecidos](#problemas-conhecidos-honesto)); se
    **Configurações → Gráficos** estiver disponível na sua build, prefira
    ajustar por lá.
@@ -168,7 +168,7 @@ ou `<tamanho>.mp4`, exatamente como aparecem em
 
 ## Presets por celular (Mali)
 
-**Atenção (1.0.0):** o botão de perfil da tela principal, que alterna
+**Atenção (1.0.1):** o botão de perfil da tela principal, que alterna
 **Celular fraco → Celular intermediário → Celular de alto nível → Personalizado**,
 **pode travar ao trocar de preset** — o ciclo pode travar (ver
 [Problemas conhecidos](#problemas-conhecidos-honesto)). Se
@@ -208,7 +208,7 @@ garantia.
 
 ## Problemas conhecidos (honesto)
 
-- **Botão de trocar preset pode travar (1.0.0):** ao alternar pelo botão de
+- **Botão de trocar preset pode travar (1.0.0 e 1.0.1):** ao alternar pelo botão de
   perfil da tela principal, o ciclo de presets pode travar. Se
   **Configurações → Gráficos** estiver disponível na sua build, ajuste por
   lá em vez de ficar ciclando pelo botão.
@@ -265,7 +265,7 @@ substituir.
 **Deu tela preta. E agora?**
 Ver [Troubleshooting](#troubleshooting): confira os arquivos, volte à config
 do preset intermediário (sem ficar ciclando pelo botão de preset, que pode
-travar na 1.0.0 — use Configurações → Gráficos se estiver disponível) e aos
+travar na 1.0.1 — use Configurações → Gráficos se estiver disponível) e aos
 padrões de driver/DXVK antes de mexer em qualquer outra coisa.
 
 ## Troubleshooting
@@ -278,7 +278,7 @@ padrões de driver/DXVK antes de mexer em qualquer outra coisa.
 2. Volte à config do preset **Celular intermediário** (a usada na sessão
    provada do G99) e teste de novo antes de personalizar — sem ficar
    ciclando pelo botão de preset da tela principal, que pode travar na
-   1.0.0; se **Configurações → Gráficos** estiver disponível, ajuste por lá.
+   1.0.1; se **Configurações → Gráficos** estiver disponível, ajuste por lá.
 3. Deixe **driver em Auto** e o **DXVK padrão** dos presets.
 4. Não mexa em flags/opções experimentais que você não conhece tentando
    "consertar" — volte aos padrões primeiro.
@@ -289,7 +289,7 @@ padrões de driver/DXVK antes de mexer em qualquer outra coisa.
 - Use a config do preset **Celular fraco**, mesmo que seu chip pareça
   aguentar mais — ajuste por **Configurações → Gráficos**, se essa tela
   estiver disponível na sua build, em vez de depender só do botão de preset
-  da tela principal (que pode travar ao trocar na 1.0.0).
+  da tela principal (que pode travar ao trocar na 1.0.1).
 - Feche outros apps antes de jogar (RAM é apertada).
 - Deixe o celular esfriar; calor derruba o desempenho.
 - Tire o carregador durante o jogo se ele estiver esquentando o aparelho.

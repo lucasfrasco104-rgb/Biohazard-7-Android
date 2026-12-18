@@ -2,9 +2,9 @@
 
 *[Versão em português](README.md)*
 
-`Version 1.0.0` · `Mali-G57 / Helio G99 tested` · `Adreno untested`
+`Version 1.0.1` · `Mali-G57 / Helio G99 tested` · `Adreno untested`
 
-**Version 1.0.0** — first public release of Biohazard 7 (versionCode 72).
+**Version 1.0.1** (versionCode 73) — fixed, more readable launcher icon on top of 1.0.0, the first public release of Biohazard 7.
 
 Play the **PC version of Resident Evil 7: Biohazard (Windows, DirectX 11)**
 on Android.
@@ -53,7 +53,7 @@ This build focuses on **Mali GPUs**. It has been genuinely tested on one device:
   sessions, no crashes, on build 6.0.4).
 
 **Version caveat:** the proven gameplay session was on build **6.0.4**. The
-**1.0.0** APK linked below does **not yet have an equivalent proven
+**1.0.1** APK linked below does **not yet have an equivalent proven
 session** on the tested device.
 
 **Adreno:** it may work (the Turnip driver is included as an option), but it
@@ -83,7 +83,7 @@ to **heat up** in long sessions. RAM is tight (11–13% free on an 8 GB device).
 ### Works (proven on the Helio G99)
 
 - Real gameplay in 5.7–13.4 minute sessions, no crashes (build 6.0.4; the
-  linked 1.0.0 package does not yet have an equivalent proven session).
+  linked 1.0.1 package does not yet have an equivalent proven session).
 - Steam Deck-style Quick Menu during gameplay.
 - Saves (see [Saves](#saves)).
 - Game audio.
@@ -104,7 +104,7 @@ to **heat up** in long sessions. RAM is tight (11–13% free on an 8 GB device).
 
 ## Installation
 
-1. Download the **APK** from the [1.0.0 build artifact (temporary link)](https://github.com/lucasfrasco104-rgb/project-biohazard/actions/runs/50355457964/artifacts/17253689707) and install it.
+1. Download the **APK** from the [1.0.1 build artifact (temporary link)](https://github.com/lucasfrasco104-rgb/project-biohazard/actions/runs/50360698024/artifacts/17256406338) and install it.
    It is a temporary build artifact; do not count on it staying up forever.
    Downloading a GitHub Actions artifact may require a GitHub login.
 2. Open the app and import **your** game files: **Choose Folder** or
@@ -113,7 +113,7 @@ to **heat up** in long sessions. RAM is tight (11–13% free on an 8 GB device).
    - Under the hood the files normally live in
      `Android/data/ch.plum.re7recomp/files/game` (may be on the SD card;
      the in-app Help shows the exact target).
-3. Pick the preset for your phone (table below) and tap **Play**. In 1.0.0,
+3. Pick the preset for your phone (table below) and tap **Play**. In 1.0.1,
    the profile button on the main screen **can freeze when switching
    presets** (see [Known issues](#known-issues-honest-list)); if
    **Settings → Graphics** is available in your build, prefer adjusting
@@ -167,7 +167,7 @@ To fill them in: convert the videos from **your own** copy of the game to
 
 ## Presets by phone (Mali)
 
-**Warning (1.0.0):** the profile button on the main screen, which cycles
+**Warning (1.0.1):** the profile button on the main screen, which cycles
 **Low-end phone → Mid-range phone → High-end phone → Custom**, **can freeze
 when switching presets** — the cycle can get stuck (see
 [Known issues](#known-issues-honest-list)). If **Settings → Graphics** is
@@ -205,7 +205,7 @@ promised — the chip suggestions are a starting point, not a guarantee.
 
 ## Known issues (honest list)
 
-- **Preset-switch button can freeze (1.0.0):** cycling presets with the
+- **Preset-switch button can freeze (1.0.0 and 1.0.1):** cycling presets with the
   profile button on the main screen can get stuck. If
   **Settings → Graphics** is available in your build, adjust there instead
   of repeatedly cycling with the button.
@@ -263,7 +263,7 @@ testing yet, so it is not a guarantee. Back up before replacing anything.
 **I get a black screen. Now what?**
 See [Troubleshooting](#troubleshooting): check your files, go back to the
 mid-range preset config (without repeatedly cycling the preset button,
-which can freeze in 1.0.0 — use Settings → Graphics if available) and the
+which can freeze in 1.0.1 — use Settings → Graphics if available) and the
 default driver/DXVK before changing anything else.
 
 ## Troubleshooting
@@ -276,7 +276,7 @@ default driver/DXVK before changing anything else.
 2. Go back to the **Mid-range phone** preset config (the one used in the
    proven G99 session) and test again before customizing — without
    repeatedly cycling the preset button on the main screen, which can
-   freeze in 1.0.0; if **Settings → Graphics** is available, adjust there.
+   freeze in 1.0.1; if **Settings → Graphics** is available, adjust there.
 3. Leave the **driver on Auto** and the presets' **default DXVK**.
 4. Do not flip flags/experimental options you do not understand trying to
    "fix" it — return to the defaults first.
@@ -287,7 +287,7 @@ default driver/DXVK before changing anything else.
 - Use the **Low-end phone** preset config, even if your chip looks like it
   can take more — adjust via **Settings → Graphics**, if that screen is
   available in your build, instead of relying only on the preset button on
-  the main screen (which can freeze when switching in 1.0.0).
+  the main screen (which can freeze when switching in 1.0.1).
 - Close other apps before playing (RAM is tight).
 - Let the phone cool down; heat drags performance down.
 - Unplug the charger while playing if it is heating the device up.
