@@ -1,0 +1,834 @@
+//! W^X executable code arena (Android 10-15 SELinux & 16 KiB page safe) +
+//! lock-free compiled-function lookup table.
+
+use crate::cpu::SeNtFn64;
+use std::collections::HashMap;
+use std::ptr;
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::Mutex;
+
+const CACHE_SLOTS: usize = 1 << 19; // 524,288 slots (~8 MiB, holds full 314k-function RE2 AOT bundle)
+const CACHE_MASK: usize = CACHE_SLOTS - 1;
+const L1_SLOTS: usize = 4096; // 64 KiB per-thread direct-mapped L1d cache
+const L1_MASK: usize = L1_SLOTS - 1;
+/// Direct-link call-site cache (jit-deep): per-thread, keyed by the guest
+/// resume PC of a constant-target CALL site (unique per call instruction)
+/// and validated against its constant target. This is the safe form of
+/// "direct block linking" for this architecture: the Cranelift code bytes
+/// carry no patchable call-site metadata (only Abs8 helper relocs) and
+/// live pages are sealed RX with other threads executing in them, so an
+/// in-place ARM64 B/BL patch would need a backend rewrite + thread
+/// quiesce. A TLS site cache gives the monomorphic fast path with zero
+/// atomics, zero W^X flips and no EH/call-depth bypass: the helper still
+/// owns stack push, call_depth, EH hook and tail-chain semantics.
+/// Kill-switch: W64_JIT_DIRECT_LINK=0.
+const LINK_SLOTS: usize = 1024;
+const LINK_MASK: usize = LINK_SLOTS - 1;
+
+fn direct_link_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        // Suspect isolation: direct-link is jit-deep; off unless W64_JIT_DEEP=1
+        // (see lower::jit_deep_enabled) and not explicitly disabled.
+        let on = crate::lower::jit_deep_enabled()
+            && std::env::var("W64_JIT_DIRECT_LINK")
+                .map(|v| v.trim() != "0")
+                .unwrap_or(true);
+        eprintln!("[jit] direct-link site cache {} (W64_JIT_DIRECT_LINK)", if on { "on" } else { "off" });
+        on
+    })
+}
+const CHUNK_SIZE: usize = 4 * 1024 * 1024; // 4 MiB W^X slabs
+
+/// Entry alignment policy (jit-deep): every entry keeps the historical
+/// 16-byte alignment; large entries (>= 1 KiB, the ones whose hot loop
+/// almost certainly lives in the first cache lines and which dominate
+/// iTLB/icache footprint) start on a 64-byte cache-line boundary so the
+/// entry/prologue never straddles two lines. Placement only: generated
+/// bytes and the disk-cache format are unchanged, so an existing cache
+/// (embedded or mutable) loads identically and just lands aligned.
+pub const HOT_ENTRY_ALIGN: usize = 64;
+pub const HOT_ENTRY_MIN_BYTES: usize = 1024;
+
+#[inline]
+pub fn entry_align(len: usize) -> usize {
+    if len >= HOT_ENTRY_MIN_BYTES { HOT_ENTRY_ALIGN } else { 16 }
+}
+
+#[inline]
+pub fn align_up(n: usize, align: usize) -> usize {
+    (n + align - 1) & !(align - 1)
+}
+
+/// Bytes an entry occupies in a packed batch, excluding any alignment
+/// padding *before* it (see `aligned_offset`).
+#[inline]
+pub fn entry_need(len: usize) -> usize {
+    align_up(len, entry_align(len))
+}
+
+/// Offset at which an entry of `len` bytes may start at/after `cursor`.
+#[inline]
+pub fn aligned_offset(cursor: usize, len: usize) -> usize {
+    align_up(cursor, entry_align(len))
+}
+
+struct ThreadL1 {
+    gen: u64,
+    entries: [(u64, usize); L1_SLOTS],
+    /// (resume_pc, target, tagged fn) direct-link entries; same gen
+    /// invalidation as `entries` (cleared together on re-init).
+    link_entries: [(u64, u64, usize); LINK_SLOTS],
+    link_hits_pending: u64,
+    link_miss_pending: u64,
+    // 0.4.6: per-thread pending lookup counters, flushed to the global
+    // atomics in batches. At 2.4-3.2M lookups/s across ~90 threads the old
+    // fetch_add-per-lookup hammered one cache line; now the hot path only
+    // touches TLS and one atomic per COUNTER_FLUSH_BATCH events. Totals
+    // therefore lag by <batch per live thread (and a dying thread loses
+    // its pending tail) -- acceptable for telemetry, never used for logic.
+    // Kill-switch: W64_JIT_GLOBAL_COUNTERS=1 restores per-lookup atomics.
+    hits_pending: u64,
+    miss_pending: u64,
+    slow_pending: u64,
+    global_mode: bool,
+    mode_known: bool,
+}
+
+const COUNTER_FLUSH_BATCH: u64 = 8192;
+
+fn global_counters_mode() -> bool {
+    static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let on = std::env::var("W64_JIT_GLOBAL_COUNTERS")
+            .map(|v| v.trim() == "1")
+            .unwrap_or(false);
+        eprintln!(
+            "[jit] dispatcher counters mode={} (W64_JIT_GLOBAL_COUNTERS=1 restores per-lookup global atomics)",
+            if on { "global" } else { "tls-batch" }
+        );
+        on
+    })
+}
+
+thread_local! {
+    static L1_CACHE: core::cell::UnsafeCell<ThreadL1> = const {
+        core::cell::UnsafeCell::new(ThreadL1 {
+            gen: 0,
+            entries: [(0, 0); L1_SLOTS],
+            link_entries: [(0, 0, 0); LINK_SLOTS],
+            link_hits_pending: 0,
+            link_miss_pending: 0,
+            hits_pending: 0,
+            miss_pending: 0,
+            slow_pending: 0,
+            global_mode: false,
+            mode_known: false,
+        })
+    };
+}
+
+struct Slot {
+    target: AtomicU64,
+    fn_ptr: AtomicPtr<u8>,
+}
+
+pub struct CodeTable {
+    slots: Box<[Slot]>,
+    gen: AtomicU64,
+    fallback: Mutex<HashMap<u64, usize>>,
+    /// Cumulative lookup telemetry (Relaxed: exact per-thread ordering is
+    /// irrelevant, only the totals matter). Reported in the `[sys]` line.
+    l1_hits: AtomicU64,
+    l1_miss: AtomicU64,
+    slow_probes: AtomicU64,
+    link_hits: AtomicU64,
+    link_miss: AtomicU64,
+    link_published: AtomicU64,
+}
+
+impl CodeTable {
+    pub fn new() -> Self {
+        let mut v = Vec::with_capacity(CACHE_SLOTS);
+        for _ in 0..CACHE_SLOTS {
+            v.push(Slot {
+                target: AtomicU64::new(0),
+                fn_ptr: AtomicPtr::new(ptr::null_mut()),
+            });
+        }
+        Self {
+            slots: v.into_boxed_slice(),
+            gen: AtomicU64::new(1),
+            fallback: Mutex::new(HashMap::new()),
+            l1_hits: AtomicU64::new(0),
+            l1_miss: AtomicU64::new(0),
+            slow_probes: AtomicU64::new(0),
+            link_hits: AtomicU64::new(0),
+            link_miss: AtomicU64::new(0),
+            link_published: AtomicU64::new(0),
+        }
+    }
+
+    #[inline(always)]
+    fn hash(target: u64) -> usize {
+        ((target.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 45) as usize & CACHE_MASK
+    }
+
+    #[inline(always)]
+    fn l1_idx(target: u64) -> usize {
+        (((target >> 4) ^ (target >> 14)) as usize) & L1_MASK
+    }
+
+    #[inline(always)]
+    fn unpack(raw: usize) -> (SeNtFn64, bool) {
+        let has_eh = (raw & 1) != 0;
+        let func: SeNtFn64 = unsafe { core::mem::transmute(raw & !1usize) };
+        (func, has_eh)
+    }
+
+    #[inline(always)]
+    pub fn get_tagged(&self, target: u64) -> Option<(SeNtFn64, bool)> {
+        let cur_gen = self.gen.load(Ordering::Relaxed);
+        let idx = Self::l1_idx(target);
+        // Returns (hit, hits_to_flush, miss_to_flush): pending TLS counters
+        // are drained inside the same TLS access that did the L1 probe.
+        let (hit, flush_hits, flush_miss, global_mode) = L1_CACHE.with(|cell| unsafe {
+            let l1 = &mut *cell.get();
+            if !l1.mode_known {
+                l1.global_mode = global_counters_mode();
+                l1.mode_known = true;
+            }
+            let mut found = None;
+            if l1.gen == cur_gen {
+                let (k, raw) = *l1.entries.get_unchecked(idx);
+                if k == target && raw != 0 {
+                    found = Some(Self::unpack(raw));
+                }
+            } else {
+                l1.entries.fill((0, 0));
+                l1.link_entries.fill((0, 0, 0));
+                l1.gen = cur_gen;
+            }
+            if !l1.global_mode {
+                if found.is_some() {
+                    l1.hits_pending += 1;
+                } else {
+                    l1.miss_pending += 1;
+                }
+            }
+            let mut fh = 0u64;
+            let mut fm = 0u64;
+            if l1.hits_pending >= COUNTER_FLUSH_BATCH {
+                fh = l1.hits_pending;
+                l1.hits_pending = 0;
+            }
+            if l1.miss_pending >= COUNTER_FLUSH_BATCH {
+                fm = l1.miss_pending;
+                l1.miss_pending = 0;
+            }
+            (found, fh, fm, l1.global_mode)
+        });
+        if global_mode {
+            if hit.is_some() {
+                self.l1_hits.fetch_add(1, Ordering::Relaxed);
+            } else {
+                self.l1_miss.fetch_add(1, Ordering::Relaxed);
+            }
+        } else {
+            if flush_hits > 0 {
+                self.l1_hits.fetch_add(flush_hits, Ordering::Relaxed);
+            }
+            if flush_miss > 0 {
+                self.l1_miss.fetch_add(flush_miss, Ordering::Relaxed);
+            }
+        }
+        if let Some(hit) = hit {
+            return Some(hit);
+        }
+
+        let h = Self::hash(target);
+        let slot0 = unsafe { self.slots.get_unchecked(h) };
+        let k0 = slot0.target.load(Ordering::Relaxed);
+        let raw = if k0 == target {
+            let p = slot0.fn_ptr.load(Ordering::Acquire) as usize;
+            if p != 0 { p } else { return None; }
+        } else if k0 == 0 {
+            return None;
+        } else {
+            self.get_slow_raw(target, h)?
+        };
+        L1_CACHE.with(|cell| unsafe {
+            let l1 = &mut *cell.get();
+            *l1.entries.get_unchecked_mut(idx) = (target, raw);
+        });
+        Some(Self::unpack(raw))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_slow_raw(&self, target: u64, h: usize) -> Option<usize> {
+        if global_counters_mode() {
+            self.slow_probes.fetch_add(1, Ordering::Relaxed);
+        } else {
+            let flush = L1_CACHE.with(|cell| unsafe {
+                let l1 = &mut *cell.get();
+                l1.slow_pending += 1;
+                if l1.slow_pending >= COUNTER_FLUSH_BATCH {
+                    let n = l1.slow_pending;
+                    l1.slow_pending = 0;
+                    n
+                } else {
+                    0
+                }
+            });
+            if flush > 0 {
+                self.slow_probes.fetch_add(flush, Ordering::Relaxed);
+            }
+        }
+        for probe in 1..8 {
+            let slot = &self.slots[(h + probe) & CACHE_MASK];
+            let k = slot.target.load(Ordering::Relaxed);
+            if k == target {
+                let p = slot.fn_ptr.load(Ordering::Acquire) as usize;
+                if p != 0 {
+                    return Some(p);
+                }
+            } else if k == 0 {
+                return None;
+            }
+        }
+        self.fallback.lock().unwrap().get(&target).copied()
+    }
+
+    #[inline(always)]
+    fn link_idx(resume_pc: u64) -> usize {
+        (((resume_pc >> 4) ^ (resume_pc >> 15)) as usize) & LINK_MASK
+    }
+
+    /// Direct-link fast path for a constant-target CALL site. Returns the
+    /// previously resolved callee for exactly this (resume_pc, target).
+    #[inline(always)]
+    pub fn get_direct_link(&self, resume_pc: u64, target: u64) -> Option<(SeNtFn64, bool)> {
+        if !direct_link_enabled() {
+            return None;
+        }
+        let cur_gen = self.gen.load(Ordering::Relaxed);
+        let idx = Self::link_idx(resume_pc);
+        let (hit, fh, fm) = L1_CACHE.with(|cell| unsafe {
+            let l1 = &mut *cell.get();
+            if l1.gen != cur_gen {
+                l1.entries.fill((0, 0));
+                l1.link_entries.fill((0, 0, 0));
+                l1.gen = cur_gen;
+            }
+            let (k, t, raw) = *l1.link_entries.get_unchecked(idx);
+            let found = if k == resume_pc && t == target && raw != 0 {
+                Some(Self::unpack(raw))
+            } else {
+                None
+            };
+            if found.is_some() {
+                l1.link_hits_pending += 1;
+            } else {
+                l1.link_miss_pending += 1;
+            }
+            let mut fh = 0u64;
+            let mut fm = 0u64;
+            if l1.link_hits_pending >= COUNTER_FLUSH_BATCH {
+                fh = l1.link_hits_pending;
+                l1.link_hits_pending = 0;
+            }
+            if l1.link_miss_pending >= COUNTER_FLUSH_BATCH {
+                fm = l1.link_miss_pending;
+                l1.link_miss_pending = 0;
+            }
+            (found, fh, fm)
+        });
+        if fh > 0 {
+            self.link_hits.fetch_add(fh, Ordering::Relaxed);
+        }
+        if fm > 0 {
+            self.link_miss.fetch_add(fm, Ordering::Relaxed);
+        }
+        hit
+    }
+
+    /// Publish a resolved constant-target CALL site into this thread's
+    /// direct-link cache. Pure TLS store: no lock, no atomic RMW on the
+    /// hot path, no code-page patch (see LINK_SLOTS doc).
+    #[inline(always)]
+    pub fn publish_direct_link(&self, resume_pc: u64, target: u64, func: SeNtFn64, has_eh: bool) {
+        if !direct_link_enabled() || resume_pc == 0 {
+            return;
+        }
+        let cur_gen = self.gen.load(Ordering::Relaxed);
+        let idx = Self::link_idx(resume_pc);
+        let raw = (func as usize) | (has_eh as usize);
+        let is_new = L1_CACHE.with(|cell| unsafe {
+            let l1 = &mut *cell.get();
+            if l1.gen != cur_gen {
+                l1.entries.fill((0, 0));
+                l1.link_entries.fill((0, 0, 0));
+                l1.gen = cur_gen;
+            }
+            let slot = l1.link_entries.get_unchecked_mut(idx);
+            let is_new = *slot != (resume_pc, target, raw);
+            *slot = (resume_pc, target, raw);
+            is_new
+        });
+        if is_new {
+            self.link_published.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// (link hits, link misses, link publishes); flushes this thread's
+    /// pending TLS counters first (other threads lag by <batch).
+    pub fn link_stats(&self) -> (u64, u64, u64) {
+        let (fh, fm) = L1_CACHE.with(|cell| unsafe {
+            let l1 = &mut *cell.get();
+            let out = (l1.link_hits_pending, l1.link_miss_pending);
+            l1.link_hits_pending = 0;
+            l1.link_miss_pending = 0;
+            out
+        });
+        if fh > 0 {
+            self.link_hits.fetch_add(fh, Ordering::Relaxed);
+        }
+        if fm > 0 {
+            self.link_miss.fetch_add(fm, Ordering::Relaxed);
+        }
+        (
+            self.link_hits.load(Ordering::Relaxed),
+            self.link_miss.load(Ordering::Relaxed),
+            self.link_published.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Quiet membership probe for the staging neighbor scan: same slot walk
+    /// as `get_tagged` but touches neither the thread L1 nor the lookup
+    /// telemetry counters, so speculative checks never distort `[sys] l1=`.
+    pub fn contains_quiet(&self, target: u64) -> bool {
+        let h = Self::hash(target);
+        for probe in 0..8 {
+            let slot = &self.slots[(h + probe) & CACHE_MASK];
+            let k = slot.target.load(Ordering::Relaxed);
+            if k == target {
+                return slot.fn_ptr.load(Ordering::Acquire) as usize != 0;
+            }
+            if k == 0 {
+                return false;
+            }
+        }
+        self.fallback.lock().unwrap().contains_key(&target)
+    }
+
+    pub fn insert_tagged(&self, target: u64, func: SeNtFn64, has_eh: bool) {
+        let raw = (func as usize) | (has_eh as usize);
+        let ptr_val = raw as *mut u8;
+        let h = Self::hash(target);
+        for probe in 0..8 {
+            let slot = &self.slots[(h + probe) & CACHE_MASK];
+            let cur = slot.target.load(Ordering::Relaxed);
+            if cur == target {
+                slot.fn_ptr.store(ptr_val, Ordering::Release);
+                return;
+            }
+            if cur == 0
+                && slot
+                    .target
+                    .compare_exchange(0, target, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+            {
+                slot.fn_ptr.store(ptr_val, Ordering::Release);
+                return;
+            }
+        }
+        self.fallback.lock().unwrap().insert(target, raw);
+    }
+
+    /// Cumulative lookup counters: (L1 hits, L1 misses, slow-path probes).
+    /// L1 hit rate = hits / (hits + misses). A low rate with a hot working
+    /// set means the 4096-slot L1 is thrashing and the main-table probe
+    /// (random access into an 8 MiB table) is on the hot path.
+    pub fn lookup_stats(&self) -> (u64, u64, u64) {
+        // Flush this thread's pending TLS counters so the dump includes at
+        // least the reporting thread exactly; other threads lag by <batch.
+        if !global_counters_mode() {
+            let (fh, fm, fs) = L1_CACHE.with(|cell| unsafe {
+                let l1 = &mut *cell.get();
+                let out = (l1.hits_pending, l1.miss_pending, l1.slow_pending);
+                l1.hits_pending = 0;
+                l1.miss_pending = 0;
+                l1.slow_pending = 0;
+                out
+            });
+            if fh > 0 {
+                self.l1_hits.fetch_add(fh, Ordering::Relaxed);
+            }
+            if fm > 0 {
+                self.l1_miss.fetch_add(fm, Ordering::Relaxed);
+            }
+            if fs > 0 {
+                self.slow_probes.fetch_add(fs, Ordering::Relaxed);
+            }
+        }
+        (
+            self.l1_hits.load(Ordering::Relaxed),
+            self.l1_miss.load(Ordering::Relaxed),
+            self.slow_probes.load(Ordering::Relaxed),
+        )
+    }
+
+    pub fn clear(&self) {
+        for slot in self.slots.iter() {
+            slot.fn_ptr.store(ptr::null_mut(), Ordering::Release);
+            slot.target.store(0, Ordering::Release);
+        }
+        self.fallback.lock().unwrap().clear();
+        self.gen.fetch_add(1, Ordering::Release);
+    }
+
+    /// Lock-free reverse lookup (signal-handler safe): finds the compiled guest
+    /// function VA whose native code address is closest <= `host_pc`.
+    pub fn lookup_host_pc(&self, host_pc: usize) -> (u64, usize) {
+        let mut best_va = 0u64;
+        let mut best_off = usize::MAX;
+        for slot in self.slots.iter() {
+            let p = (slot.fn_ptr.load(Ordering::Relaxed) as usize) & !1usize;
+            if p != 0 && host_pc >= p {
+                let off = host_pc - p;
+                if off < best_off && off < 0x100000 {
+                    best_off = off;
+                    best_va = slot.target.load(Ordering::Relaxed);
+                }
+            }
+        }
+        if best_va == 0 { (0, 0) } else { (best_va, best_off) }
+    }
+}
+
+struct Slab {
+    base: *mut u8,
+    len: usize,
+    used: usize,
+}
+unsafe impl Send for Slab {}
+
+/// Strict W^X arena: switches current slab RW -> copy -> RX + icache flush.
+/// Never maps a page PROT_WRITE|PROT_EXEC simultaneously (Android SELinux safe).
+pub struct WxArena {
+    slabs: Mutex<Vec<Slab>>,
+    page_size: usize,
+}
+
+impl WxArena {
+    pub fn new() -> Self {
+        let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        let page_size = if ps > 0 { ps as usize } else { 4096 };
+        Self {
+            slabs: Mutex::new(Vec::new()),
+            page_size,
+        }
+    }
+
+    pub fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    /// Read-only size telemetry (slab count, total mmap'd bytes, bytes
+    /// consumed incl. alignment padding and sealed tail pages). The
+    /// arena is append-only and never frees slabs, so mapped-used is
+    /// the only reclaimable-in-theory figure -- and even that is the
+    /// live slab's tail, not purgeable under memory pressure. Exists
+    /// so boot logs can state the JIT's real RAM footprint next to the
+    /// disk-cache size instead of guessing it during memshed episodes.
+    pub fn stats(&self) -> (usize, usize, usize) {
+        let slabs = self.slabs.lock().unwrap();
+        let mapped: usize = slabs.iter().map(|s| s.len).sum();
+        let used: usize = slabs.iter().map(|s| s.used).sum();
+        (slabs.len(), mapped, used)
+    }
+
+    fn alloc_slab(&self, min_size: usize) -> Result<Slab, String> {
+        let size = (min_size.max(CHUNK_SIZE) + self.page_size - 1) & !(self.page_size - 1);
+        let p = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_EXEC,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        if p == libc::MAP_FAILED {
+            return Err(format!("mmap W^X slab failed (size={size})"));
+        }
+        // Best-effort THP hint for the 4 MiB code slab: fewer iTLB entries
+        // for a ~100+ MiB code cache when the kernel allows it (Android
+        // often has THP off / 16 KiB pages, in which case this is a no-op
+        // and must never fail slab allocation). MADV_HUGEPAGE=14 on
+        // Linux/Android; logged once so a runtime.log proves whether the
+        // hint was accepted, not assumed.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        unsafe {
+            let rc = libc::madvise(p, size, 14 /* MADV_HUGEPAGE */);
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| {
+                eprintln!("[jit] code arena MADV_HUGEPAGE rc={rc} slab_bytes={size} (best-effort, THP may be off)");
+            });
+        }
+        Ok(Slab {
+            base: p as *mut u8,
+            len: size,
+            used: 0,
+        })
+    }
+
+    /// Emit one function. Delegates to emit_live: the historical
+    /// packed emit flipped the tail page (which can hold already
+    /// published, executing code) RW->RX, so a concurrent thread
+    /// could fetch from a non-executable page. No caller remains,
+    /// but the API must not keep that hazard armed.
+    pub fn emit(&self, code: &[u8]) -> Result<*const u8, String> {
+        self.emit_live(code)
+    }
+
+    /// Batch-emit many compiled functions packed back-to-back (single
+    /// RW -> RX mprotect per slab chunk). Used at startup for cache/AOT
+    /// load and, since the staging change, for in-session lazy batches.
+    ///
+    /// Concurrent-safe in-session: every chunk starts on a fresh page
+    /// boundary and the tail page is sealed (`used` rounded up to a page),
+    /// so the RW flip only ever touches pages that hold no published code.
+    /// A thread executing an earlier function can therefore never hit a
+    /// page that lost PROT_EXEC. Cost vs the old boot-only packing: less
+    /// than one page of tail waste per chunk (negligible for the ~16 MiB
+    /// cache-load chunks, and exactly the waste the staging batch size is
+    /// chosen to amortize in-session).
+    pub fn emit_batch(&self, slices: &[&[u8]]) -> Result<Vec<*const u8>, String> {
+        let mut out = Vec::with_capacity(slices.len());
+        if slices.is_empty() {
+            return Ok(out);
+        }
+        let mut slabs = self.slabs.lock().unwrap();
+        let mut idx = 0usize;
+        while idx < slices.len() {
+            let first_need = entry_need(slices[idx].len());
+            if first_need == 0 {
+                return Err("empty machine code in batch".into());
+            }
+            // Fresh page boundary: never share a page with live code.
+            let aligned_used = |used: usize| {
+                (used + self.page_size - 1) & !(self.page_size - 1)
+            };
+            let has_room = slabs
+                .last()
+                .map(|s| aligned_used(s.used) + first_need <= s.len)
+                .unwrap_or(false);
+            if !has_room {
+                let slab = self.alloc_slab(first_need)?;
+                slabs.push(slab);
+            }
+            let slab = slabs.last_mut().unwrap();
+            let batch_start = aligned_used(slab.used);
+            let mut cursor = batch_start;
+            let mut end_idx = idx;
+            while end_idx < slices.len() {
+                let len = slices[end_idx].len();
+                let need = entry_need(len);
+                let start = aligned_offset(cursor, len);
+                if need == 0 || start + need > slab.len {
+                    break;
+                }
+                cursor = start + need;
+                end_idx += 1;
+            }
+            let page_start = batch_start & !(self.page_size - 1);
+            let page_end = (cursor + self.page_size - 1) & !(self.page_size - 1);
+            let prot_ptr = unsafe { slab.base.add(page_start) };
+            let prot_len = page_end - page_start;
+            if unsafe { libc::mprotect(prot_ptr as *mut _, prot_len, libc::PROT_READ | libc::PROT_WRITE) } != 0 {
+                return Err("batch mprotect RW failed".into());
+            }
+            let mut off = batch_start;
+            for code in &slices[idx..end_idx] {
+                let need = entry_need(code.len());
+                off = aligned_offset(off, code.len());
+                let dst = unsafe { slab.base.add(off) };
+                unsafe {
+                    ptr::copy_nonoverlapping(code.as_ptr(), dst, code.len());
+                    if need > code.len() {
+                        ptr::write_bytes(dst.add(code.len()), 0, need - code.len());
+                    }
+                }
+                out.push(dst as *const u8);
+                off += need;
+            }
+            if unsafe { libc::mprotect(prot_ptr as *mut _, prot_len, libc::PROT_READ | libc::PROT_EXEC) } != 0 {
+                return Err("batch mprotect RX failed".into());
+            }
+            clear_icache(unsafe { slab.base.add(batch_start) }, cursor - batch_start);
+            // Seal the tail page: its remainder is never written again, so
+            // no later emit can flip a page containing this live code to RW.
+            slab.used = (cursor + self.page_size - 1) & !(self.page_size - 1);
+            idx = end_idx;
+        }
+        Ok(out)
+    }
+
+    /// Concurrent-safe W^X emit for multi-threaded Unity runtime: always starts on an
+    /// unused page so no live thread executing earlier code can ever hit an RW transition.
+    pub fn emit_live(&self, code: &[u8]) -> Result<*const u8, String> {
+        if code.is_empty() {
+            return Err("empty machine code".into());
+        }
+        let mut slabs = self.slabs.lock().unwrap();
+        let need = (code.len() + self.page_size - 1) & !(self.page_size - 1);
+        let can_fit = slabs
+            .last()
+            .map(|s| {
+                let aligned = (s.used + self.page_size - 1) & !(self.page_size - 1);
+                aligned + need <= s.len
+            })
+            .unwrap_or(false);
+        if !can_fit {
+            let slab = self.alloc_slab(need)?;
+            slabs.push(slab);
+        }
+        let slab = slabs.last_mut().unwrap();
+        let start_off = (slab.used + self.page_size - 1) & !(self.page_size - 1);
+        let dst = unsafe { slab.base.add(start_off) };
+        if unsafe { libc::mprotect(dst as *mut _, need, libc::PROT_READ | libc::PROT_WRITE) } != 0 {
+            return Err("mprotect RW failed".into());
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(code.as_ptr(), dst, code.len());
+            if need > code.len() {
+                ptr::write_bytes(dst.add(code.len()), 0, need - code.len());
+            }
+        }
+        if unsafe { libc::mprotect(dst as *mut _, need, libc::PROT_READ | libc::PROT_EXEC) } != 0 {
+            return Err("mprotect RX failed".into());
+        }
+        clear_icache(dst, code.len());
+        slab.used = start_off + need;
+        Ok(dst)
+    }
+}
+
+#[inline]
+fn clear_icache(start: *const u8, len: usize) {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        // Explicit ARMv8 D-cache clean to PoU + I-cache invalidate to PoU.
+        // Works on all Android ARM64 kernels without needing libgcc __clear_cache.
+        let mut ctr: u64;
+        core::arch::asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack, preserves_flags));
+        let dline = 4usize << ((ctr >> 16) & 0xf);
+        let iline = 4usize << (ctr & 0xf);
+        let s = start as usize;
+        let e = s + len;
+        let mut p = s & !(dline - 1);
+        while p < e {
+            core::arch::asm!("dc cvau, {}", in(reg) p, options(nostack, preserves_flags));
+            p += dline;
+        }
+        core::arch::asm!("dsb ish", options(nostack, preserves_flags));
+        let mut q = s & !(iline - 1);
+        while q < e {
+            core::arch::asm!("ic ivau, {}", in(reg) q, options(nostack, preserves_flags));
+            q += iline;
+        }
+        core::arch::asm!("dsb ish; isb", options(nostack, preserves_flags));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = (start, len);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tls_counters_flush_into_lookup_stats() {
+        let table = CodeTable::new();
+        let func: SeNtFn64 = unsafe { core::mem::transmute(0x1000usize) };
+        table.insert_tagged(0x14000_1000, func, false);
+        // First lookup is an L1 miss (fills L1), the rest are hits.
+        for _ in 0..100 {
+            assert!(table.get_tagged(0x14000_1000).is_some());
+        }
+        assert!(table.get_tagged(0x14000_2000).is_none());
+        let (hits, miss, _slow) = table.lookup_stats();
+        // Global counters are shared across tests in this process, so only
+        // lower bounds are meaningful; this thread's pending tail was
+        // flushed by lookup_stats itself.
+        assert!(hits >= 99, "hits={hits}");
+        assert!(miss >= 2, "miss={miss}");
+    }
+
+    #[test]
+    fn entry_alignment_policy_and_batch_placement() {
+        assert_eq!(entry_align(16), 16);
+        assert_eq!(entry_align(HOT_ENTRY_MIN_BYTES - 1), 16);
+        assert_eq!(entry_align(HOT_ENTRY_MIN_BYTES), 64);
+        assert_eq!(entry_need(20), 32);
+        assert_eq!(entry_need(1025), 1088);
+        assert_eq!(aligned_offset(48, 2048), 64);
+        assert_eq!(aligned_offset(48, 20), 48);
+        // A small entry first must not push a following large entry off
+        // its 64-byte boundary (padding is inserted before it).
+        let arena = WxArena::new();
+        let small = vec![0xC3u8; 20];
+        let large = vec![0xC3u8; 2048];
+        let ptrs = arena.emit_batch(&[&small, &large]).unwrap();
+        assert_eq!(ptrs[0] as usize % 16, 0);
+        assert_eq!(ptrs[1] as usize % 64, 0, "large entry at {:p}", ptrs[1]);
+        let live = arena.emit_live(&large).unwrap();
+        assert_eq!(live as usize % 64, 0);
+    }
+
+    #[test]
+    fn arena_stats_report_mapped_and_used() {
+        let arena = WxArena::new();
+        assert_eq!(arena.stats(), (0, 0, 0));
+        let code = vec![0xC3u8; 2048];
+        arena.emit_batch(&[&code, &code]).unwrap();
+        let (slabs, mapped, used) = arena.stats();
+        assert_eq!(slabs, 1);
+        assert!(mapped >= CHUNK_SIZE, "mapped={mapped}");
+        // Two 2048-byte entries plus sealed tail page, never past mapped.
+        assert!(used >= 4096 && used <= mapped, "used={used} mapped={mapped}");
+        arena.emit_live(&code).unwrap();
+        let (slabs2, mapped2, used2) = arena.stats();
+        assert!(slabs2 >= slabs && mapped2 >= mapped && used2 > used);
+    }
+
+    #[test]
+    fn direct_link_site_cache_hit_miss_and_validation() {
+        // Suspect isolation: direct-link only exists under W64_JIT_DEEP=1.
+        if !direct_link_enabled() {
+            return;
+        }
+        let table = CodeTable::new();
+        let func: SeNtFn64 = unsafe { core::mem::transmute(0x2000usize) };
+        // Unknown site misses; wrong target for a known site also misses
+        // (a resume PC is one call instruction with one constant target,
+        // anything else must never be served the cached callee).
+        assert!(table.get_direct_link(0x14000_1010, 0x14000_2000).is_none());
+        table.publish_direct_link(0x14000_1010, 0x14000_2000, func, true);
+        let hit = table.get_direct_link(0x14000_1010, 0x14000_2000).expect("link hit");
+        assert_eq!(hit.0 as usize, 0x2000);
+        assert!(hit.1, "EH tag preserved through link cache");
+        assert!(table.get_direct_link(0x14000_1010, 0x14000_3000).is_none());
+        assert!(table.get_direct_link(0x14000_1020, 0x14000_2000).is_none());
+        let (hits, miss, published) = table.link_stats();
+        assert!(hits >= 1 && miss >= 3 && published >= 1, "link stats {hits}/{miss}/{published}");
+        // Re-init clear invalidates site entries via gen.
+        table.clear();
+        assert!(table.get_direct_link(0x14000_1010, 0x14000_2000).is_none());
+    }
+}
