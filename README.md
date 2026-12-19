@@ -104,9 +104,7 @@ sessões longas. A RAM fica apertada (11–13% livre num aparelho de 8 GB).
 
 ## Instalação
 
-1. Baixe o **APK** no [artefato da build 1.0.15 (link temporário, expira em 2027-01-18)](https://github.com/lucasfrasco104-rgb/project-biohazard/actions/runs/50420075507/artifacts/17282488033) e instale.
-   É um artefato temporário de build; não conte que ele fica no ar pra sempre.
-   Baixar artefato do GitHub Actions pode exigir login no GitHub.
+1. Baixe o **APK** na [Release Biohazard 7 v1.0.15](https://github.com/lucasfrasco104-rgb/RE7-Mali-Android/releases/tag/Re7) e instale.
 2. Abra o app e importe os arquivos do **seu** jogo: **Escolher pasta**
    ou **Escolher pacote de dados (ZIP)** — a pasta/ZIP que contém
    `re7.exe`, `re_chunk_000.pak` e o resto dos arquivos da sua cópia de PC
@@ -324,8 +322,7 @@ Sem datas e sem promessas — é a direção, não um compromisso:
 - Corrigir o efeito que não compila (`kfail470`) via driver.
 - Melhorar a experiência dos vídeos (`.mp4` faltantes).
 - Estabilidade e FPS, dentro do limite honesto da tradução de código.
-- Publicar a capa neste repo e passar a gerar os builds (CI) aqui mesmo,
-  em vez de depender de artefato temporário de build.
+- Publicar a capa neste repo e passar a gerar os builds (CI) aqui mesmo.
 
 ## Créditos e licenças
 
