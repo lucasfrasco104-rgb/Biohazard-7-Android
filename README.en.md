@@ -104,7 +104,7 @@ to **heat up** in long sessions. RAM is tight (11–13% free on an 8 GB device).
 
 ## Installation
 
-1. Download the **APK** from the [Biohazard 7 v1.0.15 Release](https://github.com/lucasfrasco104-rgb/RE7-Mali-Android/releases/tag/Re7) and install it.
+1. Download the **APK** from the [Biohazard 7 v1.0.15 Release](https://github.com/lucasfrasco104-rgb/RE7-Mali-Android/releases/latest) and install it.
 2. Open the app and import **your** game files: **Choose Folder** or
    **Choose Data Pack (ZIP)** — the folder/ZIP containing `re7.exe`,
    `re_chunk_000.pak`, and the rest of your PC DirectX 11 non-RT copy's files.

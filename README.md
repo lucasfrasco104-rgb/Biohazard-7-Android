@@ -104,7 +104,7 @@ sessões longas. A RAM fica apertada (11–13% livre num aparelho de 8 GB).
 
 ## Instalação
 
-1. Baixe o **APK** na [Release Biohazard 7 v1.0.15](https://github.com/lucasfrasco104-rgb/RE7-Mali-Android/releases/tag/Re7) e instale.
+1. Baixe o **APK** na [Release Biohazard 7 v1.0.15](https://github.com/lucasfrasco104-rgb/RE7-Mali-Android/releases/latest) e instale.
 2. Abra o app e importe os arquivos do **seu** jogo: **Escolher pasta**
    ou **Escolher pacote de dados (ZIP)** — a pasta/ZIP que contém
    `re7.exe`, `re_chunk_000.pak` e o resto dos arquivos da sua cópia de PC
