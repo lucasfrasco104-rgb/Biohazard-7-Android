@@ -393,7 +393,20 @@ public class Re7Activity extends SDLActivity {
         nativeSetenv("RE2_VK_DRIVERS_DIR", VulkanDriverManager.driversRoot(this).getAbsolutePath());
         String vkMode = (in != null && in.hasExtra("vk_driver")) ? in.getStringExtra("vk_driver") : null;
         String effectiveVkMode;
+        /* Adreno-named imported package (Turnip/Qualcomm): native
+         * gates it to Adreno GPUs and, on Mali, falls back to the
+         * bundled PanVK chain offered below instead of handing a
+         * Qualcomm driver to a Mali GPU. */
+        boolean adrenoCustomSelection = false;
+        boolean maliCustomSelection = false;
         if ("custom".equals(vkMode)) {
+            String cn = in.getStringExtra("vk_name");
+            String cl = in.getStringExtra("vk_lib");
+            VulkanDriverManager.CustomDriver named =
+                    new VulkanDriverManager.CustomDriver("", cn != null ? cn : "",
+                            "", cl != null ? cl : "");
+            adrenoCustomSelection = VulkanDriverManager.isAdrenoDriver(named);
+            maliCustomSelection = VulkanDriverManager.isMaliDriver(named);
             effectiveVkMode = "custom";
             nativeSetenv("RE2_VK_DRIVER", "custom");
             nativeSetenv("RE2_VK_DRIVER_DIR", in.getStringExtra("vk_dir"));
@@ -405,6 +418,8 @@ public class Re7Activity extends SDLActivity {
         } else {
             VulkanDriverManager.CustomDriver cd = VulkanDriverManager.findSelected(this, prefs);
             if (cd != null) {
+                adrenoCustomSelection = VulkanDriverManager.isAdrenoDriver(cd);
+                maliCustomSelection = VulkanDriverManager.isMaliDriver(cd);
                 effectiveVkMode = "custom";
                 nativeSetenv("RE2_VK_DRIVER", "custom");
                 nativeSetenv("RE2_VK_DRIVER_DIR", cd.dirPath);
@@ -479,14 +494,26 @@ public class Re7Activity extends SDLActivity {
             }
         }
         if (!"auto".equals(effectiveVkMode) && !"system".equals(effectiveVkMode)
-                && !"turnip".equals(effectiveVkMode) && !"custom".equals(effectiveVkMode)) {
+                && !"turnip".equals(effectiveVkMode) && !"custom".equals(effectiveVkMode)
+                && !VulkanDriverManager.isAdrenoMode(effectiveVkMode)
+                && !VulkanDriverManager.isMaliMode(effectiveVkMode)) {
             effectiveVkMode = "auto";
             nativeSetenv("RE2_VK_DRIVER", "auto");
         }
-        if ("auto".equals(effectiveVkMode)) {
+        /* Adreno selections (bundled Turnip v27/v26, import-only
+         * Qualcomm slots, Adreno-named imports) also offer the
+         * bundled PanVK chain: native uses it ONLY as the logged
+         * fallback when the GPU is not Adreno (Mali), so a Mali
+         * phone with an Adreno driver selected still boots on
+         * FristOneRR > rc17 > System. On Adreno native ignores it.
+         * The Mali Auto default itself is unchanged. */
+        if ("auto".equals(effectiveVkMode)
+                || VulkanDriverManager.isAdrenoMode(effectiveVkMode)
+                || VulkanDriverManager.isMaliMode(effectiveVkMode)
+                || adrenoCustomSelection || maliCustomSelection) {
             bundledPrimary = VulkanDriverManager.ensureBundledFristOneRR(this);
             bundledFallback = VulkanDriverManager.ensureBundledPanVk(this);
-            Log.i("RE7Recomp", "[driver] auto selection: primary="
+            Log.i("RE7Recomp", "[driver] " + effectiveVkMode + " selection: primary="
                     + (bundledPrimary != null ? bundledPrimary.name : "none")
                     + " fallback="
                     + (bundledFallback != null ? bundledFallback.name : "none")
@@ -526,28 +553,35 @@ public class Re7Activity extends SDLActivity {
         }
 
         if (!"native".equals(resMode) || forceAspect) {
-            int maxW = "540".equals(resMode) ? 960 : "900".equals(resMode) ? 1600 : "1080".equals(resMode) ? 1920 : "native".equals(resMode) ? viewW : 1280;
+            int maxW = "360".equals(resMode) ? 640 : "540".equals(resMode) ? 960 : "900".equals(resMode) ? 1600 : "1080".equals(resMode) ? 1920 : "native".equals(resMode) ? viewW : 1280;
             if ("4_3".equals(aspectMode) && !"native".equals(resMode)) {
-                maxW = "540".equals(resMode) ? 800 : "900".equals(resMode) ? 1200 : "1080".equals(resMode) ? 1440 : 960;
+                maxW = "360".equals(resMode) ? 640 : "540".equals(resMode) ? 800 : "900".equals(resMode) ? 1200 : "1080".equals(resMode) ? 1440 : 960;
             }
             int sw = Math.min(viewW, maxW);
             sw = Math.max(640, (sw / 4) * 4);
-            int sh = Math.max(360, Math.round((float) sw * viewH / viewW / 4f) * 4);
+            /* Floor 240 (was 360): the 360 step is 640 wide, so full
+             * aspect on a 2400x1080 phone is 640x288; a 360 floor
+             * would stretch it. Existing steps are unaffected on
+             * normal aspects (540 full = 960x432 already > 360). */
+            int sh = Math.max(240, Math.round((float) sw * viewH / viewW / 4f) * 4);
             if ("16_9".equals(aspectMode)) {
                 if (sw == 1920) sh = 1080;
                 else if (sw == 1600) sh = 900;
                 else if (sw == 1280) sh = 720;
                 else if (sw == 960) sh = 540;
+                else if (sw == 640) sh = 360;
             } else if ("16_10".equals(aspectMode)) {
                 if (sw == 1920) sh = 1200;
                 else if (sw == 1600) sh = 1000;
                 else if (sw == 1280) sh = 800;
                 else if (sw == 960) sh = 600;
+                else if (sw == 640) sh = 400;
             } else if ("4_3".equals(aspectMode)) {
                 if (sw == 1440) sh = 1080;
                 else if (sw == 1200) sh = 900;
                 else if (sw == 960) sh = 720;
                 else if (sw == 800) sh = 600;
+                else if (sw == 640) sh = 480;
             }
             Log.i("RE7Recomp", "render surface " + sw + "x" + sh + " aspect=" + aspectMode + " view=" + viewW + "x" + viewH + " (display " + dispW + "x" + dispH + ")");
             mSurface.getHolder().setFixedSize(sw, sh);

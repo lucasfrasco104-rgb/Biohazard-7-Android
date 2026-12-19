@@ -12,7 +12,34 @@
 //                            requirements and android_main then falls back to DXVK 2.6.9
 //                            (RE2_VK_DXVK321_OK=0). Explicit custom selections get the same
 //                            fallback when the launcher offers one (explicit FristOneRR).
-//   - RE2_VK_DRIVER=turnip : Force bundled Mesa Turnip (libvulkan_turnip.so).
+//   - RE2_VK_DRIVER=turnip27: Bundled Turnip v27.0.0-R3 (libvulkan_turnip27.so, StevenMXZ
+//                            v40 / Mesa 27.0.0, Adreno 6xx/7xx/8xx), explicit only; falls
+//                            back to bundled v26, then System, on load/probe failure.
+//   - RE2_VK_DRIVER=turnip : Bundled Turnip v26.0.0 R8 Gmem (libvulkan_turnip.so, K11MCH1 /
+//                            Mesa 26.0.0-devel); also the Adreno Auto driver (unchanged).
+//   - RE2_VK_DRIVER=turnipgen8: Bundled Turnip Gen8 V39 (libvulkan_turnip_gen8.so,
+//                            StevenMXZ v39 / Mesa v27-R2, Adreno 8xx/Gen8 only), explicit
+//                            only; falls back to bundled v27 > v26, then System.
+//   - RE2_VK_DRIVER=panvk-jim-r11: Bundled PanVK JimVulkan mali-panvk r11
+//                            (libvulkan_panvk_jim.so, Mesa 27.0.0-devel kbase port, Mali
+//                            Bifrost/Valhall), explicit only, never the Auto default;
+//                            falls back, logged, to FristOneRR > rc17 > System.
+//   - RE2_VK_DRIVER=malisx2-valkyrie: Bundled ValkyrieVK 0.2.0 malisx2 0.7.1 + Valhall
+//                            fix (libvulkan_malisx2_valkyrie.so, experimental Mali-G57),
+//                            explicit only, NEVER the default. malisx2 has no
+//                            VK_EXT_map_memory_placed and may draw nothing in apps that
+//                            do not supply guest-address memory; same logged fallback.
+//   Mali selections (panvk-jim-r11/malisx2-valkyrie/Mali-named imports) are gated on the
+//   ARM vendor ID 0x13B5 exactly like Adreno selections are gated on 0x5143: on a
+//   positively non-Mali GPU they are never loaded and fall back, logged, to Auto.
+//   - RE2_VK_DRIVER=qualcomm886 / qualcomm891: IMPORT-ONLY Qualcomm proprietary slots
+//                            (v886.6 Adreno 7xx / v891.17 Adreno 8xx). No Qualcomm binary
+//                            is bundled (proprietary, extracted from firmware, no
+//                            redistribution licence); the slot activates a matching
+//                            user-imported package, else falls back, logged, to Auto.
+//   Adreno selections (turnip27/turnip/qualcomm*/Adreno-named imports) are gated on the
+//   Qualcomm vendor ID 0x5143: on a positively non-Adreno GPU (e.g. Mali 0x13B5) they are
+//   never loaded; selection falls back, logged, to Auto (Mali: FristOneRR > rc17 > System).
 //   - RE2_VK_DRIVER=system : Force stock System Vulkan driver.
 //   - RE2_VK_DRIVERS_DIR   : Directory with installed custom drivers (filesDir/drivers); used by
 //                            the Mali auto-pick above. Set by the launcher (Re7Activity).
@@ -123,6 +150,61 @@ static bool findInstalledCustomDriver(const char* driversDir, std::string* outDi
     }
     closedir(d);
     if (haveFirst) { *outDir = firstDir; *outLib = firstLib; *outName = firstName; return true; }
+    return false;
+}
+
+/* Adreno-named imported package (Turnip/Qualcomm/freedreno): must
+ * never be handed to a non-Adreno GPU. */
+static bool isAdrenoDriverName(const std::string& name, const std::string& lib) {
+    std::string s = name + " " + lib;
+    return containsCI(s, "turnip") || containsCI(s, "qualcomm")
+        || containsCI(s, "adreno") || containsCI(s, "freedreno");
+}
+
+/* Mali-named imported package (PanVK/Panfrost/malisx2): must never
+ * be handed to a non-Mali GPU (mirror of the Adreno gate). */
+static bool isMaliDriverName(const std::string& name, const std::string& lib) {
+    std::string s = name + " " + lib;
+    return containsCI(s, "panvk") || containsCI(s, "panfrost")
+        || containsCI(s, "malisx2") || containsCI(s, "mali");
+}
+
+static std::string alnumLower(const std::string& s) {
+    std::string out;
+    for (char c : s)
+        if (std::isalnum(static_cast<unsigned char>(c)))
+            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    return out;
+}
+
+/* Import-only Qualcomm slot: find a user-imported package whose
+ * driver_info.json (name/libraryName/sourceName) matches the slot
+ * version with punctuation stripped ("8866" / "89117", so v886.6,
+ * 886_6 and Qualcomm_886.6.zip all match). Nothing is bundled. */
+static bool findImportedQualcommDriver(const char* driversDir, const char* needle,
+                                       std::string* outDir, std::string* outLib,
+                                       std::string* outName) {
+    if (!driversDir || !*driversDir) return false;
+    DIR* d = opendir(driversDir);
+    if (!d) return false;
+    struct dirent* de;
+    while ((de = readdir(d)) != nullptr) {
+        if (de->d_name[0] == '.') continue;
+        std::string sub = std::string(driversDir) + "/" + de->d_name;
+        struct stat st{};
+        if (stat(sub.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        std::string info = readWholeFile(sub + "/driver_info.json");
+        if (info.empty()) continue;
+        if (alnumLower(info).find(needle) == std::string::npos) continue;
+        std::string name, lib;
+        if (!jsonStringField(info, "name", &name)) name = de->d_name;
+        if (!jsonStringField(info, "libraryName", &lib)) continue;
+        if (access((sub + "/" + lib).c_str(), R_OK) != 0) continue;
+        *outDir = sub; *outLib = lib; *outName = name;
+        closedir(d);
+        return true;
+    }
+    closedir(d);
     return false;
 }
 
@@ -475,7 +557,8 @@ extern "C" void re2LoadCustomVulkanDriver(const char* tempDir) {
      * load/probe failure -- or, when DXVK 3.2.1 is requested, on
      * missing 3.2.1 requirements while another candidate remains.
      * kind: 0 = custom/imported, 1 = bundled primary (FristOneRR),
-     * 2 = bundled fallback (faux123 rc17), 3 = bundled Turnip. */
+     * 2 = bundled fallback (faux123 rc17), 3 = bundled Turnip,
+     * 4 = bundled explicit Mali option (JimVulkan r11 / malisx2). */
     struct Cand { std::string dir, lib, name; int kind; };
     std::vector<Cand> cands;
     auto pushCand = [&cands](const std::string& dir, const std::string& lib,
@@ -504,17 +587,89 @@ extern "C" void re2LoadCustomVulkanDriver(const char* tempDir) {
     bool isCustom = (extDir && *extDir && extLib && *extLib);
     bool maliAutoPick = false;
 
+    /* Adreno gate (1.0.13): Adreno selections only activate on a
+     * Qualcomm GPU (vendor 0x5143). On a positively non-Adreno GPU
+     * (vendor known and not Qualcomm, e.g. Mali 0x13B5) the
+     * selection is never loaded and falls back, logged, to Auto
+     * (Mali chain FristOneRR > rc17 > System) -- no crash, and the
+     * Mali default is untouched. Unknown vendor (detection failed)
+     * keeps the previous try-and-probe behaviour. */
+    std::string modeStr = "auto";
+    {
+        const char* m = std::getenv("RE2_VK_DRIVER");
+        if (m && *m) modeStr = m;
+    }
+    const bool nonAdrenoGpu = vendorId != 0 && vendorId != 0x5143;
+    if (isCustom && nonAdrenoGpu
+            && isAdrenoDriverName(extName ? extName : "", extLib)) {
+        __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+            "Vulkan driver: Adreno driver '%s' selected on non-Adreno GPU '%s' (vendor 0x%04x); falling back to Auto",
+            extName && *extName ? extName : extLib, detectedGpu.c_str(), vendorId);
+        std::fprintf(stderr,
+            "[vk-driver] Adreno driver '%s' on non-Adreno GPU '%s' (vendor 0x%04x); fallback to Auto\n",
+            extName && *extName ? extName : extLib, detectedGpu.c_str(), vendorId);
+        std::fflush(stderr);
+        isCustom = false;
+        modeStr = "auto";
+    }
+    if (!isCustom && nonAdrenoGpu
+            && (modeStr == "turnipgen8" || modeStr == "turnip27"
+                || modeStr == "turnip"
+                || modeStr == "qualcomm886" || modeStr == "qualcomm891")) {
+        __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+            "Vulkan driver: Adreno selection '%s' on non-Adreno GPU '%s' (vendor 0x%04x); falling back to Auto",
+            modeStr.c_str(), detectedGpu.c_str(), vendorId);
+        std::fprintf(stderr,
+            "[vk-driver] Adreno selection '%s' on non-Adreno GPU '%s' (vendor 0x%04x); fallback to Auto\n",
+            modeStr.c_str(), detectedGpu.c_str(), vendorId);
+        std::fflush(stderr);
+        modeStr = "auto";
+    }
+
+    /* Mali gate (1.0.15, mirror of the Adreno gate above): Mali
+     * selections only activate on an ARM GPU (vendor 0x13B5). On a
+     * positively non-Mali GPU they are never loaded and fall back,
+     * logged, to Auto (Adreno: Turnip/System; the Mali Auto default
+     * FristOneRR > rc17 is untouched). Unknown vendor keeps the
+     * previous try-and-probe behaviour. */
+    const bool nonMaliGpu = vendorId != 0 && vendorId != 0x13B5;
+    if (isCustom && nonMaliGpu
+            && isMaliDriverName(extName ? extName : "", extLib)) {
+        __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+            "Vulkan driver: Mali driver '%s' selected on non-Mali GPU '%s' (vendor 0x%04x); falling back to Auto",
+            extName && *extName ? extName : extLib, detectedGpu.c_str(), vendorId);
+        std::fprintf(stderr,
+            "[vk-driver] Mali driver '%s' on non-Mali GPU '%s' (vendor 0x%04x); fallback to Auto\n",
+            extName && *extName ? extName : extLib, detectedGpu.c_str(), vendorId);
+        std::fflush(stderr);
+        isCustom = false;
+        modeStr = "auto";
+    }
+    if (!isCustom && nonMaliGpu
+            && (modeStr == "panvk-jim-r11" || modeStr == "malisx2-valkyrie")) {
+        __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+            "Vulkan driver: Mali selection '%s' on non-Mali GPU '%s' (vendor 0x%04x); falling back to Auto",
+            modeStr.c_str(), detectedGpu.c_str(), vendorId);
+        std::fprintf(stderr,
+            "[vk-driver] Mali selection '%s' on non-Mali GPU '%s' (vendor 0x%04x); fallback to Auto\n",
+            modeStr.c_str(), detectedGpu.c_str(), vendorId);
+        std::fflush(stderr);
+        modeStr = "auto";
+    }
+
     if (isCustom) {
         /* Explicit custom (imported selection, or explicit bundled
          * FristOneRR/rc17 resolved by the launcher). The launcher
-         * offers the rc17 fallback env only for explicit
-         * FristOneRR; explicit rc17/custom get no bundled fallback. */
+         * offers the rc17 fallback env for explicit FristOneRR and
+         * for Adreno selections (Mali fallback); native only adds
+         * it on Mali (vendor 0x13B5), so an Adreno phone never
+         * tries a PanVK candidate after a Qualcomm/Turnip import. */
         pushCand(extDir, extLib, (extName && *extName) ? extName : extLib, 0);
-        envCand("RE2_VK_FALLBACK_PANVK_DIR", "RE2_VK_FALLBACK_PANVK_LIB",
-                "RE2_VK_FALLBACK_PANVK_NAME", "PanVK faux123 rc17 (bundled fallback)", 2);
+        if (vendorId == 0x13B5)
+            envCand("RE2_VK_FALLBACK_PANVK_DIR", "RE2_VK_FALLBACK_PANVK_LIB",
+                    "RE2_VK_FALLBACK_PANVK_NAME", "PanVK faux123 rc17 (bundled fallback)", 2);
     } else {
-        const char* mode = std::getenv("RE2_VK_DRIVER");
-        if (!mode || !*mode) mode = "auto";
+        const char* mode = modeStr.c_str();
         if (std::strcmp(mode, "system") == 0) {
             probeSystemDriverPreflight();
             setSummary("Vulkan driver: System (manual, gpu='%s')", detectedGpu.c_str());
@@ -523,20 +678,134 @@ extern "C" void re2LoadCustomVulkanDriver(const char* tempDir) {
         /* Mali auto chain (ARM vendor 0x13B5; stock driver does not
          * run the game): imported > bundled FristOneRR v4.0.1
          * (6.0.4 definitive default) > bundled faux123 rc17 >
-         * System. Explicit "turnip"/"system" never reach it. */
+         * System. Explicit "system" never reaches it; Adreno
+         * selections reach it only as the logged non-Adreno fallback. */
         if (std::strcmp(mode, "auto") == 0 && vendorId == 0x13B5) {
             maliAutoPick = true;
             std::string fDir, fLib, fName;
             const char* drvRoot = std::getenv("RE2_VK_DRIVERS_DIR");
             if (findInstalledCustomDriver(drvRoot, &fDir, &fLib, &fName)) {
-                pushCand(fDir, fLib, fName, 0);
-                __android_log_print(ANDROID_LOG_INFO, "RE2Recomp",
-                    "Mali auto-pick: imported driver '%s' first (%s)", fName.c_str(), fLib.c_str());
+                if (isAdrenoDriverName(fName, fLib)) {
+                    /* An Adreno-only import (Turnip/Qualcomm) must
+                     * never be auto-picked on Mali; the bundled
+                     * FristOneRR chain below takes over. */
+                    __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+                        "Mali auto-pick: skipping Adreno driver '%s' (%s) on Mali GPU; using bundled PanVK chain",
+                        fName.c_str(), fLib.c_str());
+                } else {
+                    pushCand(fDir, fLib, fName, 0);
+                    __android_log_print(ANDROID_LOG_INFO, "RE2Recomp",
+                        "Mali auto-pick: imported driver '%s' first (%s)", fName.c_str(), fLib.c_str());
+                }
             }
             envCand("RE2_VK_BUNDLED_PANVK_DIR", "RE2_VK_BUNDLED_PANVK_LIB",
                     "RE2_VK_BUNDLED_PANVK_NAME", "PanVK FristOneRR v4.0.1 (bundled)", 1);
             envCand("RE2_VK_FALLBACK_PANVK_DIR", "RE2_VK_FALLBACK_PANVK_LIB",
                     "RE2_VK_FALLBACK_PANVK_NAME", "PanVK faux123 rc17 (bundled fallback)", 2);
+        }
+        if (cands.empty() && std::strcmp(mode, "turnipgen8") == 0) {
+            /* Bundled Turnip Gen8 V39 (Adreno 8xx/Gen8 only), with
+             * bundled v27 R3 then v26 R8 as load/probe fallbacks,
+             * then System. Explicit only: Auto on Adreno stays on
+             * v26 (proven) below. */
+            if (access((hooks + "libvulkan_turnip_gen8.so").c_str(), R_OK) != 0)
+                __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+                    "Vulkan driver: bundled Turnip Gen8 V39 missing from APK; falling back to bundled Turnip v27.0.0-R3");
+            pushCand(hooks, "libvulkan_turnip_gen8.so",
+                     "Turnip Gen8 V39 (bundled, Mesa v27-R2, Adreno 8xx)", 3);
+            pushCand(hooks, "libvulkan_turnip27.so",
+                     "Turnip v27.0.0-R3 (bundled fallback)", 3);
+            pushCand(hooks, "libvulkan_turnip.so",
+                     "Turnip v26.0.0 R8 Gmem (bundled fallback)", 3);
+            if (cands.empty()) {
+                probeSystemDriverPreflight();
+                setSummary("Vulkan driver: System (no bundled Turnip Gen8/v27/v26, gpu='%s')", detectedGpu.c_str());
+                return;
+            }
+        }
+        if (cands.empty() && (std::strcmp(mode, "panvk-jim-r11") == 0
+                || std::strcmp(mode, "malisx2-valkyrie") == 0)) {
+            /* Bundled explicit Mali options (1.0.15), never the Auto
+             * default: JimVulkan PanVK r11 and experimental
+             * ValkyrieVK malisx2. Load/probe failure (or missing
+             * DXVK 3.2.1 requirements while a fallback remains)
+             * falls through, logged, to the definitive chain
+             * FristOneRR > rc17 > System offered by the launcher. */
+            const bool isJim = std::strcmp(mode, "panvk-jim-r11") == 0;
+            const char* lib = isJim ? "libvulkan_panvk_jim.so"
+                                    : "libvulkan_malisx2_valkyrie.so";
+            const char* name = isJim
+                ? "PanVK JimVulkan mali-panvk r11 (bundled, Mesa 27.0.0-devel)"
+                : "ValkyrieVK 0.2.0 malisx2 0.7.1+Valhall (bundled, experimental)";
+            if (access((hooks + lib).c_str(), R_OK) != 0)
+                __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+                    "Vulkan driver: bundled %s missing from APK; falling back to FristOneRR chain",
+                    name);
+            if (!isJim)
+                __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+                    "Vulkan driver: malisx2 is experimental and has no VK_EXT_map_memory_placed; it may draw nothing in apps without guest-address memory (fallback stays FristOneRR > rc17)");
+            pushCand(hooks, lib, name, 4);
+            envCand("RE2_VK_BUNDLED_PANVK_DIR", "RE2_VK_BUNDLED_PANVK_LIB",
+                    "RE2_VK_BUNDLED_PANVK_NAME", "PanVK FristOneRR v4.0.1 (bundled)", 1);
+            envCand("RE2_VK_FALLBACK_PANVK_DIR", "RE2_VK_FALLBACK_PANVK_LIB",
+                    "RE2_VK_FALLBACK_PANVK_NAME", "PanVK faux123 rc17 (bundled fallback)", 2);
+            if (cands.empty()) {
+                probeSystemDriverPreflight();
+                setSummary("Vulkan driver: System (no bundled %s/FristOneRR/rc17, gpu='%s')",
+                           name, detectedGpu.c_str());
+                return;
+            }
+        }
+        if (cands.empty() && std::strcmp(mode, "turnip27") == 0) {
+            /* Bundled Turnip v27.0.0-R3, with bundled v26.0.0 R8 as
+             * the load/probe fallback, then System. Explicit only:
+             * Auto on Adreno stays on v26 (proven) below. */
+            if (access((hooks + "libvulkan_turnip27.so").c_str(), R_OK) != 0)
+                __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+                    "Vulkan driver: bundled Turnip v27.0.0-R3 missing from APK; falling back to bundled Turnip v26.0.0 R8");
+            pushCand(hooks, "libvulkan_turnip27.so",
+                     "Turnip v27.0.0-R3 (bundled, Mesa 27.0.0)", 3);
+            pushCand(hooks, "libvulkan_turnip.so",
+                     "Turnip v26.0.0 R8 Gmem (bundled fallback)", 3);
+            if (cands.empty()) {
+                probeSystemDriverPreflight();
+                setSummary("Vulkan driver: System (no bundled Turnip v27/v26, gpu='%s')", detectedGpu.c_str());
+                return;
+            }
+        }
+        if (cands.empty() && (std::strcmp(mode, "qualcomm886") == 0
+                || std::strcmp(mode, "qualcomm891") == 0)) {
+            /* Import-only Qualcomm slot: proprietary binary, never
+             * bundled. Activate the matching user import; without
+             * one, fall back, logged, to the Adreno Auto choice
+             * (bundled Turnip v26 on 6xx/legacy 7xx, else System). */
+            const bool is886 = std::strcmp(mode, "qualcomm886") == 0;
+            std::string qDir, qLib, qName;
+            const char* drvRoot = std::getenv("RE2_VK_DRIVERS_DIR");
+            if (findImportedQualcommDriver(drvRoot, is886 ? "8866" : "89117",
+                                           &qDir, &qLib, &qName)) {
+                pushCand(qDir, qLib, qName, 0);
+                __android_log_print(ANDROID_LOG_INFO, "RE2Recomp",
+                    "Vulkan driver: Qualcomm %s slot using imported '%s' (%s)",
+                    is886 ? "v886.6" : "v891.17", qName.c_str(), qLib.c_str());
+            } else {
+                __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
+                    "Vulkan driver: Qualcomm %s selected but no matching driver imported (import-only, not bundled); falling back to Auto",
+                    is886 ? "v886.6" : "v891.17");
+                std::fprintf(stderr,
+                    "[vk-driver] Qualcomm %s not imported (import-only); fallback to Auto\n",
+                    is886 ? "v886.6" : "v891.17");
+                std::fflush(stderr);
+                if (isTurnipAutoGpu(detectedGpu, vendorId, sysApiVersion))
+                    pushCand(hooks, "libvulkan_turnip.so",
+                             "Turnip v26.0.0 R8 Gmem (bundled, Auto fallback)", 3);
+                if (cands.empty()) {
+                    probeSystemDriverPreflight();
+                    setSummary("Vulkan driver: System (Qualcomm %s not imported, gpu='%s')",
+                               is886 ? "v886.6" : "v891.17", detectedGpu.c_str());
+                    return;
+                }
+            }
         }
         if (cands.empty()) {
             std::string bundled = hooks + "libvulkan_turnip.so";
@@ -546,7 +815,8 @@ extern "C" void re2LoadCustomVulkanDriver(const char* tempDir) {
                 return;
             }
             if (std::strcmp(mode, "turnip") == 0) {
-                pushCand(hooks, "libvulkan_turnip.so", "Mesa Turnip (bundled)", 3);
+                pushCand(hooks, "libvulkan_turnip.so",
+                         "Turnip v26.0.0 R8 Gmem (bundled, Mesa 26.0.0)", 3);
             } else {
                 if (!isTurnipAutoGpu(detectedGpu, vendorId, sysApiVersion)) {
                     probeSystemDriverPreflight();
@@ -556,7 +826,8 @@ extern "C" void re2LoadCustomVulkanDriver(const char* tempDir) {
                         setSummary("Vulkan driver: System (auto, gpu='%s')", detectedGpu.c_str());
                     return;
                 }
-                pushCand(hooks, "libvulkan_turnip.so", "Mesa Turnip (bundled)", 3);
+                pushCand(hooks, "libvulkan_turnip.so",
+                         "Turnip v26.0.0 R8 Gmem (bundled, Mesa 26.0.0)", 3);
             }
         }
     }
@@ -589,14 +860,41 @@ extern "C" void re2LoadCustomVulkanDriver(const char* tempDir) {
     const char* dxvkBackendEnv = std::getenv("RE2_DXVK_BACKEND");
     /* Mirror hp_dxvk_load_backend's parse: unset/empty/unknown
      * requests load the 6.0.4 default 3.2.1, so they must also
-     * get the 3.2.1-requirements probe/fallback here. Only an
-     * explicit known other backend opts out. */
+     * get the 3.2.1-requirements probe/fallback here. Explicit
+     * 3.2.0 (exact "3.2.0"/"320"; "3.2.0" contains "3.2" so it
+     * already lands in the want set below, and bare "320" matches
+     * no opt-out), 3.1.0 (exact "3.1.0"/"310"; "3.1.0" contains
+     * "3.1", bare "310" matches no opt-out) and 3.1.1 need the
+     * SAME required set (verified in v3.2, v3.1 and v3.1.1
+     * dxvk_device_info.cpp: Vulkan 1.3, maintenance5/6,
+     * load_store_op_none, depth_clip_enable, robustness2), so it
+     * gets the same probe/driver-fallback treatment -- a driver
+     * that cannot create a 3.1.1 device is rejected while a
+     * fallback candidate remains, and android_main downgrades
+     * with a log line naming 3.1.1 instead of letting device
+     * creation fail inside the game. Only an explicit known
+     * other backend (2.7.0/2.7.1/2.6.9/1.10.3/1.10 Mali/1.9.2/1.7.3/1.7.2/1.5.5)
+     * opts out; exact "2.7.0" already opts out via "2.7" below,
+     * bare "270" needs its own opt-out or it would get the 3.x
+     * probe. 1.7.3/1.7.2/1.5.5 are Vulkan 1.1 backends (full
+     * "1.7.3"/"173", "1.7.2"/"172" and "1.5.5"/"155" matches
+     * only, never "1.7"/"1.5", so none of them can collide).
+     * wantDxvk321 therefore means "3.x requirements set needed". */
     bool wantDxvk321 = !(dxvkBackendEnv && *dxvkBackendEnv
         && !std::strstr(dxvkBackendEnv, "3.2") && !std::strstr(dxvkBackendEnv, "321")
-        && (std::strstr(dxvkBackendEnv, "1.10") || std::strstr(dxvkBackendEnv, "1103")
+        && !std::strstr(dxvkBackendEnv, "3.1") && !std::strstr(dxvkBackendEnv, "311")
+        && (std::strstr(dxvkBackendEnv, "pan") || std::strstr(dxvkBackendEnv, "Pan")
+            || std::strstr(dxvkBackendEnv, "Mali")
+            || std::strstr(dxvkBackendEnv, "1.10") || std::strstr(dxvkBackendEnv, "1103")
             || std::strstr(dxvkBackendEnv, "async1103")
+            || std::strstr(dxvkBackendEnv, "2.7") || std::strstr(dxvkBackendEnv, "271")
+            || std::strstr(dxvkBackendEnv, "270")
+            || std::strstr(dxvkBackendEnv, "2.6.2") || std::strstr(dxvkBackendEnv, "262")
             || dxvkBackendEnv[0] == '2' || std::strstr(dxvkBackendEnv, "gpl")
             || std::strstr(dxvkBackendEnv, "269")
+            || std::strstr(dxvkBackendEnv, "1.7.3") || std::strstr(dxvkBackendEnv, "173")
+            || std::strstr(dxvkBackendEnv, "1.7.2") || std::strstr(dxvkBackendEnv, "172")
+            || std::strstr(dxvkBackendEnv, "1.5.5") || std::strstr(dxvkBackendEnv, "155")
             || std::strstr(dxvkBackendEnv, "1.9") || std::strstr(dxvkBackendEnv, "192")));
 
     void* h = nullptr;
@@ -700,8 +998,10 @@ extern "C" void re2LoadCustomVulkanDriver(const char* tempDir) {
         const Cand& cand = cands[chosen];
         g_vk_gipa = fn;
         setenv("RE2_VK_DXVK321_OK", dev321Ok ? "1" : "0", 1);
-        setenv("RE2_VK_EFFECTIVE_NAME",
-               cand.kind == 3 ? devName.c_str() : cand.name.c_str(), 1);
+        /* Candidate name carries the exact Turnip version (the
+         * driver-reported deviceName does not distinguish v27 R3
+         * from v26 R8); android_main only substring-matches it. */
+        setenv("RE2_VK_EFFECTIVE_NAME", cand.name.c_str(), 1);
         if (wantDxvk321 && !dev321Ok)
             __android_log_print(ANDROID_LOG_WARN, "RE2Recomp",
                 "Vulkan driver: '%s' lacks DXVK 3.2.1 requirements [%s] and no fallback candidate remains; android_main will fall back to DXVK 2.6.9",
@@ -728,9 +1028,14 @@ extern "C" void re2LoadCustomVulkanDriver(const char* tempDir) {
             noteCustomDriverFailure(tempDir, failureReason
                 + "; using fallback '" + cand.name + "'");
         if (cand.kind == 3) {
-            setSummary("Vulkan driver: Mesa Turnip ('%s', gpu='%s', fallback=%s)",
+            setSummary("Vulkan driver: '%s' ('%s', gpu='%s', fallback=%s)",
+                cand.name.c_str(),
                 devName.empty() ? cand.lib.c_str() : devName.c_str(),
                 detectedGpu.c_str(), fallbackUsed ? "yes" : "no");
+        } else if (cand.kind == 4) {
+            setSummary("Vulkan driver: Bundled '%s' (explicit Mali option, %s, gpu='%s', fallback=%s)",
+                cand.name.c_str(), full.c_str(), detectedGpu.c_str(),
+                fallbackUsed ? "yes" : "no");
         } else if (cand.kind == 1) {
             setSummary("Vulkan driver: Bundled '%s' (Mali auto default, %s, gpu='%s', fallback=%s)",
                 cand.name.c_str(), full.c_str(), detectedGpu.c_str(),

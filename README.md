@@ -2,9 +2,9 @@
 
 *[English version](README.en.md)*
 
-`Versão 1.0.1` · `Mali-G57 / Helio G99 testado` · `Adreno não testado`
+`Versão 1.0.15` · `Mali-G57 / Helio G99 testado` · `Adreno não testado`
 
-**Versão 1.0.1** (versionCode 73) — ícone corrigido e mais legível sobre a 1.0.0, primeira versão pública do Biohazard 7.
+**Versão 1.0.15** (versionCode 87) — muitas opções novas de DXVK e driver pra testar, botão de preset corrigido e um passo de resolução menor (360). O padrão continua o mesmo provado: DXVK 3.2.1 + FristOneRR v4.0.1.
 
 Rode o **Resident Evil 7: Biohazard de PC (Windows, DirectX 11)** no Android.
 
@@ -51,9 +51,9 @@ Esta é a versão focada em **GPU Mali**. Foi testada de verdade em um aparelho:
 - **Mali-G57 / Helio G99, 8 GB de RAM** — gameplay real provado (sessões de
   5,7–13,4 min, sem crash, na build 6.0.4).
 
-**Atenção à versão:** a sessão de gameplay provada foi na build **6.0.4**.
-O APK **1.0.1** linkado abaixo ainda **não tem uma sessão equivalente
-provada** no aparelho testado.
+**Atenção à versão:** a sessão longa provada foi na build **6.0.4**; a
+**1.0.15** foi testada no mesmo aparelho em sessões mais curtas de
+comparação de DXVK/driver (imagem + log), sem sessão longa equivalente.
 
 **Adreno:** pode funcionar (o driver Turnip está incluído como opção), mas
 **nunca foi testado** nesta versão. Sem promessa. Outros aparelhos Mali,
@@ -82,7 +82,7 @@ sessões longas. A RAM fica apertada (11–13% livre num aparelho de 8 GB).
 ### Funciona (provado no Helio G99)
 
 - Gameplay real em sessões de 5,7–13,4 min, sem crash (build 6.0.4; o
-  pacote 1.0.1 linkado ainda não tem sessão equivalente provada).
+  pacote 1.0.15 tem sessões curtas de teste, sem sessão longa equivalente).
 - Quick Menu estilo Steam Deck durante a gameplay.
 - Save (ver [Saves](#saves)).
 - Áudio do jogo.
@@ -104,7 +104,7 @@ sessões longas. A RAM fica apertada (11–13% livre num aparelho de 8 GB).
 
 ## Instalação
 
-1. Baixe o **APK** no [artefato da build 1.0.1 (link temporário)](https://github.com/lucasfrasco104-rgb/project-biohazard/actions/runs/50360698024/artifacts/17256406338) e instale.
+1. Baixe o **APK** no [artefato da build 1.0.15 (link temporário, expira em 2027-01-18)](https://github.com/lucasfrasco104-rgb/project-biohazard/actions/runs/50420075507/artifacts/17282488033) e instale.
    É um artefato temporário de build; não conte que ele fica no ar pra sempre.
    Baixar artefato do GitHub Actions pode exigir login no GitHub.
 2. Abra o app e importe os arquivos do **seu** jogo: **Escolher pasta**
@@ -115,10 +115,7 @@ sessões longas. A RAM fica apertada (11–13% livre num aparelho de 8 GB).
      `Android/data/ch.plum.re7recomp/files/game` (pode ser no cartão SD;
      a Ajuda do app mostra o destino exato).
 3. Escolha o preset do seu celular (ver tabela abaixo) e toque em **Jogar**.
-   Na 1.0.1, o botão de perfil da tela principal **pode travar ao trocar de
-   preset** (ver [Problemas conhecidos](#problemas-conhecidos-honesto)); se
-   **Configurações → Gráficos** estiver disponível na sua build, prefira
-   ajustar por lá.
+   O botão de preset da tela principal foi corrigido nesta versão.
    A primeira abertura pode demorar mais enquanto caches são preparados —
    não feche o app no meio achando que travou.
 
@@ -168,12 +165,6 @@ ou `<tamanho>.mp4`, exatamente como aparecem em
 
 ## Presets por celular (Mali)
 
-**Atenção (1.0.1):** o botão de perfil da tela principal, que alterna
-**Celular fraco → Celular intermediário → Celular de alto nível → Personalizado**,
-**pode travar ao trocar de preset** — o ciclo pode travar (ver
-[Problemas conhecidos](#problemas-conhecidos-honesto)). Se
-**Configurações → Gráficos** estiver disponível na sua build, prefira
-ajustar por lá; o guia de presets também está nessa tela, dentro do app.
 
 | Preset | Processadores indicados | O que aplica |
 |---|---|---|
@@ -190,9 +181,18 @@ garantia.
   modo Auto em Mali), nos três presets. Se falhar no seu aparelho, há
   fallback automático pra DXVK 2.6.9 + PanVK faux123 rc17 (esse caminho de
   fallback ainda não foi exercitado em falha real no aparelho testado).
-- Todas as outras opções continuam disponíveis pra você testar:
-  DXVK 1.9.2 / 2.6.9 / 1.10.3-async / 3.2.1 e drivers
-  Auto / Turnip / System / FristOneRR / faux123 / custom (importado).
+- **DXVK disponíveis (14):** 3.2.1 (padrão), 3.2.0, 3.1.1, 3.1.0, 2.7.1,
+  2.7.0, 2.6.9 (fallback), 2.6.2, 1.10.3-async, 1.10 Mali (panDXVK),
+  1.9.2, 1.7.3, 1.7.2 e 1.5.5. As antigas são pra testar/celular fraco e
+  podem não abrir ou rodar pior — só o padrão é provado.
+- **Drivers Mali:** FristOneRR v4.0.1 (padrão), faux123 rc17 (fallback),
+  JimVulkan mali-panvk r11 e **ValkyrieVK/malisx2 (experimental — pode não
+  desenhar ou não abrir com algumas DXVK; nunca é o padrão)**.
+- **Drivers Adreno (não testados):** Turnip v27.0.0-R3, Turnip v26.0.0 R8 e
+  Turnip Gen8 V39 (Adreno 8xx) embutidos; **Qualcomm v886.6/v891.17 são
+  só opção de importar** o arquivo (binário fechado, não vem no APK).
+- **Resolução 360:** novo passo menor no ciclo de resolução, pra celular
+  fraco; o padrão continua 960 de largura.
 
 ### Botões experimentais
 
@@ -208,10 +208,6 @@ garantia.
 
 ## Problemas conhecidos (honesto)
 
-- **Botão de trocar preset pode travar (1.0.0 e 1.0.1):** ao alternar pelo botão de
-  perfil da tela principal, o ciclo de presets pode travar. Se
-  **Configurações → Gráficos** estiver disponível na sua build, ajuste por
-  lá em vez de ficar ciclando pelo botão.
 - **FPS 16–22 sustentado nas áreas pesadas, quedas até ~9,6** no aparelho
   testado; gargalo de CPU.
 - **Um efeito específico não compila** (panic `kfail470` do driver PanVK num
@@ -265,7 +261,7 @@ substituir.
 **Deu tela preta. E agora?**
 Ver [Troubleshooting](#troubleshooting): confira os arquivos, volte à config
 do preset intermediário (sem ficar ciclando pelo botão de preset, que pode
-travar na 1.0.1 — use Configurações → Gráficos se estiver disponível) e aos
+travar nas versões antigas) e aos
 padrões de driver/DXVK antes de mexer em qualquer outra coisa.
 
 ## Troubleshooting
@@ -276,9 +272,7 @@ padrões de driver/DXVK antes de mexer em qualquer outra coisa.
    non-RT**, completos — `re7.exe`, `re_chunk_000.pak` e o resto. Arquivo de
    outra plataforma ou branch com ray tracing não serve.
 2. Volte à config do preset **Celular intermediário** (a usada na sessão
-   provada do G99) e teste de novo antes de personalizar — sem ficar
-   ciclando pelo botão de preset da tela principal, que pode travar na
-   1.0.1; se **Configurações → Gráficos** estiver disponível, ajuste por lá.
+   provada do G99) e teste de novo antes de personalizar.
 3. Deixe **driver em Auto** e o **DXVK padrão** dos presets.
 4. Não mexa em flags/opções experimentais que você não conhece tentando
    "consertar" — volte aos padrões primeiro.
@@ -287,9 +281,8 @@ padrões de driver/DXVK antes de mexer em qualquer outra coisa.
 ### FPS baixo
 
 - Use a config do preset **Celular fraco**, mesmo que seu chip pareça
-  aguentar mais — ajuste por **Configurações → Gráficos**, se essa tela
-  estiver disponível na sua build, em vez de depender só do botão de preset
-  da tela principal (que pode travar ao trocar na 1.0.1).
+  aguentar mais. O passo de resolução **360** também pode ajudar em
+  celular fraco.
 - Feche outros apps antes de jogar (RAM é apertada).
 - Deixe o celular esfriar; calor derruba o desempenho.
 - Tire o carregador durante o jogo se ele estiver esquentando o aparelho.
@@ -315,7 +308,7 @@ Abra uma issue neste repo:
 Inclua, pra dar pra reproduzir:
 
 - Aparelho, chip (SoC), GPU, RAM e versão do Android.
-- Versão do app (ex.: 1.0.0).
+- Versão do app (ex.: 1.0.15).
 - Preset usado (e qualquer opção fora do padrão: DXVK, driver, botões
   experimentais).
 - Trecho do jogo onde acontece e o que você fez até acontecer.
@@ -342,7 +335,9 @@ Sem datas e sem promessas — é a direção, não um compromisso:
 - **DXVK** (doitsujin e contribuidores; DXVK Native de Joshua Ashton;
   a 2.6.9 é o fork dxvk-gplall de Digger1955) — zlib/libpng.
 - **Mesa / PanVK / Turnip** — MIT. Builds de driver PanVK de **faux123**
-  (rc17) e **FristOneRR** (v4.0.1); Turnip via Mesa/AdrenoToolsDrivers.
+  (rc17), **FristOneRR** (v4.0.1), **JimVulkan** (mali-panvk r11) e
+  **ValkyrieVK/malisx2** (experimental); Turnip via Mesa/AdrenoToolsDrivers
+  (StevenMXZ). Drivers Qualcomm não são redistribuídos — só importação.
 - Cranelift (Apache-2.0 com exceção LLVM), iced-x86 (MIT), SDL3 (zlib),
   libadrenotools (BSD-2), stb (MIT/Unlicense).
 - Código deste projeto: **MIT** (ver `LICENSE`). Detalhes completos em

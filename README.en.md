@@ -2,9 +2,9 @@
 
 *[Versão em português](README.md)*
 
-`Version 1.0.1` · `Mali-G57 / Helio G99 tested` · `Adreno untested`
+`Version 1.0.15` · `Mali-G57 / Helio G99 tested` · `Adreno untested`
 
-**Version 1.0.1** (versionCode 73) — fixed, more readable launcher icon on top of 1.0.0, the first public release of Biohazard 7.
+**Version 1.0.15** (versionCode 87) — many new DXVK and driver options to test, preset button fixed, and a smaller 360 resolution step. The proven default is unchanged: DXVK 3.2.1 + FristOneRR v4.0.1.
 
 Play the **PC version of Resident Evil 7: Biohazard (Windows, DirectX 11)**
 on Android.
@@ -53,7 +53,7 @@ This build focuses on **Mali GPUs**. It has been genuinely tested on one device:
   sessions, no crashes, on build 6.0.4).
 
 **Version caveat:** the proven gameplay session was on build **6.0.4**. The
-**1.0.1** APK linked below does **not yet have an equivalent proven
+**1.0.15** APK linked below does **not yet have an equivalent long proven
 session** on the tested device.
 
 **Adreno:** it may work (the Turnip driver is included as an option), but it
@@ -83,7 +83,7 @@ to **heat up** in long sessions. RAM is tight (11–13% free on an 8 GB device).
 ### Works (proven on the Helio G99)
 
 - Real gameplay in 5.7–13.4 minute sessions, no crashes (build 6.0.4; the
-  linked 1.0.1 package does not yet have an equivalent proven session).
+  linked 1.0.15 package has short test sessions, no equivalent long session).
 - Steam Deck-style Quick Menu during gameplay.
 - Saves (see [Saves](#saves)).
 - Game audio.
@@ -104,7 +104,7 @@ to **heat up** in long sessions. RAM is tight (11–13% free on an 8 GB device).
 
 ## Installation
 
-1. Download the **APK** from the [1.0.1 build artifact (temporary link)](https://github.com/lucasfrasco104-rgb/project-biohazard/actions/runs/50360698024/artifacts/17256406338) and install it.
+1. Download the **APK** from the [1.0.15 build artifact (temporary link, expires 2027-01-18)](https://github.com/lucasfrasco104-rgb/project-biohazard/actions/runs/50420075507/artifacts/17282488033) and install it.
    It is a temporary build artifact; do not count on it staying up forever.
    Downloading a GitHub Actions artifact may require a GitHub login.
 2. Open the app and import **your** game files: **Choose Folder** or
@@ -113,11 +113,8 @@ to **heat up** in long sessions. RAM is tight (11–13% free on an 8 GB device).
    - Under the hood the files normally live in
      `Android/data/ch.plum.re7recomp/files/game` (may be on the SD card;
      the in-app Help shows the exact target).
-3. Pick the preset for your phone (table below) and tap **Play**. In 1.0.1,
-   the profile button on the main screen **can freeze when switching
-   presets** (see [Known issues](#known-issues-honest-list)); if
-   **Settings → Graphics** is available in your build, prefer adjusting
-   there. The first launch
+3. Pick the preset for your phone (table below) and tap **Play**. The
+   preset button was fixed in this version. The first launch
    may take longer while caches are prepared — do not close the app midway
    thinking it froze.
 
@@ -167,12 +164,6 @@ To fill them in: convert the videos from **your own** copy of the game to
 
 ## Presets by phone (Mali)
 
-**Warning (1.0.1):** the profile button on the main screen, which cycles
-**Low-end phone → Mid-range phone → High-end phone → Custom**, **can freeze
-when switching presets** — the cycle can get stuck (see
-[Known issues](#known-issues-honest-list)). If **Settings → Graphics** is
-available in your build, prefer adjusting there; the preset guide is also
-on that screen, inside the app.
 
 | Preset | Suggested processors | What it applies |
 |---|---|---|
@@ -188,8 +179,18 @@ promised — the chip suggestions are a starting point, not a guarantee.
   default on Mali) in all three presets, with automatic fallback to
   DXVK 2.6.9 + PanVK faux123 rc17 if loading fails (that fallback path
   has not yet been exercised by a real failure on the tested device).
-- Every other option stays available: DXVK 1.9.2 / 2.6.9 / 1.10.3-async /
-  3.2.1 and Auto / Turnip / System / FristOneRR / faux123 / custom drivers.
+- **DXVK options (14):** 3.2.1 (default), 3.2.0, 3.1.1, 3.1.0, 2.7.1,
+  2.7.0, 2.6.9 (fallback), 2.6.2, 1.10.3-async, 1.10 Mali (panDXVK),
+  1.9.2, 1.7.3, 1.7.2 and 1.5.5. Older ones are for testing/weaker phones
+  and may not open or may run worse — only the default is proven.
+- **Mali drivers:** FristOneRR v4.0.1 (default), faux123 rc17 (fallback),
+  JimVulkan mali-panvk r11 and **ValkyrieVK/malisx2 (experimental — may not
+  draw or may not open with some DXVK versions; never the default)**.
+- **Adreno drivers (untested):** Turnip v27.0.0-R3, Turnip v26.0.0 R8 and
+  Turnip Gen8 V39 (Adreno 8xx) embedded; **Qualcomm v886.6/v891.17 are
+  import-only** (closed binary, not shipped in the APK).
+- **360 resolution:** new smaller step in the resolution cycle for weaker
+  phones; default stays 960 wide.
 
 ### Experimental toggles
 
@@ -205,10 +206,6 @@ promised — the chip suggestions are a starting point, not a guarantee.
 
 ## Known issues (honest list)
 
-- **Preset-switch button can freeze (1.0.0 and 1.0.1):** cycling presets with the
-  profile button on the main screen can get stuck. If
-  **Settings → Graphics** is available in your build, adjust there instead
-  of repeatedly cycling with the button.
 - **16–22 fps sustained in heavy areas, dips to ~9.6** on the tested
   device; CPU-bound.
 - **One specific effect fails to compile** (PanVK driver `kfail470` panic on
@@ -262,8 +259,7 @@ testing yet, so it is not a guarantee. Back up before replacing anything.
 
 **I get a black screen. Now what?**
 See [Troubleshooting](#troubleshooting): check your files, go back to the
-mid-range preset config (without repeatedly cycling the preset button,
-which can freeze in 1.0.1 — use Settings → Graphics if available) and the
+mid-range preset config and the
 default driver/DXVK before changing anything else.
 
 ## Troubleshooting
@@ -274,9 +270,7 @@ default driver/DXVK before changing anything else.
    non-RT** version — `re7.exe`, `re_chunk_000.pak`, and the rest. Files from
    another platform or the ray-tracing branch do not work.
 2. Go back to the **Mid-range phone** preset config (the one used in the
-   proven G99 session) and test again before customizing — without
-   repeatedly cycling the preset button on the main screen, which can
-   freeze in 1.0.1; if **Settings → Graphics** is available, adjust there.
+   proven G99 session) and test again before customizing.
 3. Leave the **driver on Auto** and the presets' **default DXVK**.
 4. Do not flip flags/experimental options you do not understand trying to
    "fix" it — return to the defaults first.
@@ -285,9 +279,7 @@ default driver/DXVK before changing anything else.
 ### Low FPS
 
 - Use the **Low-end phone** preset config, even if your chip looks like it
-  can take more — adjust via **Settings → Graphics**, if that screen is
-  available in your build, instead of relying only on the preset button on
-  the main screen (which can freeze when switching in 1.0.1).
+  can take more. The **360** resolution step may also help weaker phones.
 - Close other apps before playing (RAM is tight).
 - Let the phone cool down; heat drags performance down.
 - Unplug the charger while playing if it is heating the device up.
